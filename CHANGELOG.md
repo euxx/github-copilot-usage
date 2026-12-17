@@ -4,11 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-17
 
 ### Added
 
 - Set `githubCopilotUsage.displayMode` to `used` to show Credits or Premium Requests used in the status bar. The default remains `percentage`, and both modes use percentage-based warning thresholds.
+
+### Fixed
+
+- When your quota changes and GitHub omits the new balance, the extension now calculates usage from the reported percentage instead of reusing the old balance.
 
 ## [0.5.5] - 2026-09-01
 

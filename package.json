@@ -1,7 +1,7 @@
 {
   "name": "github-copilot-usage",
   "displayName": "GitHub Copilot Usage",
-  "version": "0.5.5",
+  "version": "0.6.0",
   "description": "Show GitHub Copilot Premium requests / Credits usage in the status bar.",
   "categories": [
     "Other"
