@@ -64,6 +64,20 @@
     "configuration": {
       "title": "GitHub Copilot Usage",
       "properties": {
+        "githubCopilotUsage.displayMode": {
+          "type": "string",
+          "enum": [
+            "percentage",
+            "used"
+          ],
+          "enumDescriptions": [
+            "Show the percentage of the quota used.",
+            "Show the number of Credits or Premium Requests used, including overage when available."
+          ],
+          "default": "percentage",
+          "order": -1,
+          "description": "Choose what the status bar displays. Color thresholds always use percentages."
+        },
         "githubCopilotUsage.refreshIntervalMinutes": {
           "type": "number",
           "default": 5,

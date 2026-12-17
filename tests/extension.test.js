@@ -47,14 +47,13 @@ describe("formatTimestamp", () => {
 // getConfig – numeric coercion and clamping (tests the NaN fix)
 // ---------------------------------------------------------------------------
 
-describe("getConfig", () => {
-  function mockCfg(values) {
-    const vscode = require("vscode");
-    vscode.workspace.getConfiguration = () => ({
-      get: (key, defaultValue) => (key in values ? values[key] : defaultValue),
-    });
-  }
+function mockCfg(values) {
+  vscode.workspace.getConfiguration = () => ({
+    get: (key, defaultValue) => (key in values ? values[key] : defaultValue),
+  });
+}
 
+describe("getConfig", () => {
   afterEach(() => {
     // Restore default: always returns the default value
     const vscode = require("vscode");
@@ -123,7 +122,7 @@ describe("buildTooltip", () => {
   it("shows plan name and used/quota/pct for normal quota", () => {
     const md = buildTooltip(BASE_DATA, false);
     expect(md.value).toContain("Pro");
-    expect(md.value).toContain("Used: 90 / 300 (30%)");
+    expect(md.value).toContain(`Used: ${(90).toLocaleString()} / ${(300).toLocaleString()} (30%)`);
     expect(md.value).toContain("https://github.com/settings/billing/ai_usage");
     expect(md.value).toContain('"View AI usage"');
   });
@@ -133,7 +132,9 @@ describe("buildTooltip", () => {
     // a float like 195.9 is preserved instead of being rounded to 196.
     const data = { ...BASE_DATA, used: 195.9, usedPct: 65.3 };
     const md = buildTooltip(data, false);
-    expect(md.value).toContain("Used: 195.9 / 300 (65.3%)");
+    expect(md.value).toContain(
+      `Used: ${(195.9).toLocaleString()} / ${(300).toLocaleString()} (65.3%)`,
+    );
   });
 
   it("uses 'Copilot Premium Requests' title in legacy mode", () => {
@@ -157,13 +158,13 @@ describe("buildTooltip", () => {
 
   it("shows credits used and reset time for an unlimited plan", () => {
     const md = buildTooltip({ ...BASE_DATA, unlimited: true, creditsUsed: 1284 }, false);
-    expect(md.value).toContain("Used: 1,284 / Unlimited");
+    expect(md.value).toContain(`Used: ${(1284).toLocaleString()} / Unlimited`);
     expect(md.value).toContain("Reset:");
   });
 
   it("shows an explicit zero credits used value for an unlimited plan", () => {
     const md = buildTooltip({ ...BASE_DATA, unlimited: true, creditsUsed: 0 }, false);
-    expect(md.value).toContain("Used: 0 / Unlimited");
+    expect(md.value).toContain(`Used: ${(0).toLocaleString()} / Unlimited`);
   });
 
   it("shows 'pool exhausted' when data.exhausted is true", () => {
@@ -177,7 +178,7 @@ describe("buildTooltip", () => {
     const md = buildTooltip(data, false);
     expect(md.value).toContain("pool exhausted");
     expect(md.value).toContain("Reset:"); // pool-exhausted users need to see the reset date
-    expect(md.value).not.toContain("Used: 1,284 / Unlimited");
+    expect(md.value).not.toContain("Used:");
   });
 
   it("shows 'pool exhausted' even when overage is enabled (overage no longer rescues)", () => {
@@ -222,19 +223,21 @@ describe("buildTooltip", () => {
   it("includes overage count when overageEnabled and overageUsed > 0", () => {
     const data = { ...BASE_DATA, overageEnabled: true, overageUsed: 5 };
     const md = buildTooltip(data, false);
-    expect(md.value).toContain("Overage: 5 requests");
+    expect(md.value).toContain(`Overage: ${(5).toLocaleString()} requests`);
   });
 
   it("includes overage budget when overageLimit is available", () => {
     const data = { ...BASE_DATA, overageEnabled: true, overageUsed: 5, overageLimit: 50 };
     const md = buildTooltip(data, false);
-    expect(md.value).toContain("Overage: 5 / 50 requests");
+    expect(md.value).toContain(
+      `Overage: ${(5).toLocaleString()} / ${(50).toLocaleString()} requests`,
+    );
   });
 
   it("uses 'Additional credits' label for overage in UBB mode", () => {
     const data = { ...BASE_DATA, tokenBasedBilling: true, overageEnabled: true, overageUsed: 5 };
     const md = buildTooltip(data, false);
-    expect(md.value).toContain("Additional credits: 5");
+    expect(md.value).toContain(`Additional credits: ${(5).toLocaleString()}`);
     expect(md.value).not.toContain("Overage:");
   });
 
@@ -247,7 +250,9 @@ describe("buildTooltip", () => {
       overageLimit: 50,
     };
     const md = buildTooltip(data, false);
-    expect(md.value).toContain("Additional credits: 5 / 50");
+    expect(md.value).toContain(
+      `Additional credits: ${(5).toLocaleString()} / ${(50).toLocaleString()}`,
+    );
     expect(md.value).not.toContain("Overage:");
   });
 
@@ -691,6 +696,74 @@ describe("refresh", () => {
     expect(barItem.text).toBe("30%");
   });
 
+  it.each([1200, undefined])(
+    "keeps usage stable after a quota increase (quota_remaining: %s)",
+    async (remaining) => {
+      mockCfg({ displayMode: "used" });
+      vscode.authentication.getSession.mockResolvedValue({
+        accessToken: "tok",
+        account: { id: "a" },
+      });
+      const tier = (entitlement, remaining, percent) =>
+        mockRes(200, {
+          copilot_plan: "business",
+          token_based_billing: true,
+          quota_snapshots: {
+            premium_interactions: {
+              entitlement,
+              quota_remaining: remaining,
+              percent_remaining: percent,
+              unlimited: false,
+            },
+          },
+        });
+      fetch
+        .mockResolvedValueOnce(tier(1000, 200, 20))
+        .mockResolvedValueOnce(tier(2000, remaining, 60));
+      await activate(makeContext());
+      expect(barItem.text).toBe((800).toLocaleString());
+      expect(barItem.color.id).toBe("editorWarning.foreground");
+      await _refresh();
+      expect(barItem.text).toBe((800).toLocaleString());
+      expect(barItem.color).toBeUndefined();
+      expect(barItem.tooltip.value).toContain(
+        `Used: ${(800).toLocaleString()} / ${(2000).toLocaleString()} (40%)`,
+      );
+    },
+  );
+
+  it("switches modes locally without losing notices or replacing an error with cached usage", async () => {
+    vscode.authentication.getSession.mockResolvedValue({ accessToken: "tok" });
+    fetch
+      .mockResolvedValueOnce(mockRes(200, API_BODY))
+      .mockResolvedValueOnce(mockRes(429, {}))
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockResolvedValueOnce(mockRes(403, {}));
+    await activate(makeContext());
+    const onChange = vscode.workspace.onDidChangeConfiguration.mock.calls[0][0];
+    const changeMode = (displayMode) => {
+      mockCfg({ displayMode });
+      onChange({ affectsConfiguration: (key) => key === "githubCopilotUsage.displayMode" });
+    };
+
+    const tooltip = barItem.tooltip.value;
+    changeMode("used");
+    expect(barItem.text).toBe((90).toLocaleString());
+    expect(barItem.tooltip.value).toBe(tooltip);
+    await _refresh();
+    changeMode("percentage");
+    expect(barItem.text).toBe("30%");
+    expect(barItem.tooltip.value).toContain("Rate limit");
+    await _refresh();
+    changeMode("used");
+    expect(barItem.text).toBe((90).toLocaleString());
+    expect(barItem.tooltip.value).toContain("Offline");
+    await _refresh();
+    changeMode("percentage");
+    expect(barItem.tooltip).toContain("Access denied");
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
   it("stores lastData and clears offline after successful fetch", async () => {
     vscode.authentication.getSession.mockResolvedValue({ accessToken: "tok" });
     fetch.mockResolvedValue(mockRes(200, API_BODY));
@@ -844,7 +917,37 @@ describe("updateStatusBar", () => {
     await activate(makeContext());
     _updateStatusBar({ ...BASE_USAGE, unlimited: true, creditsUsed: 1284 });
     expect(barItem.text).toBe("\u221e");
-    expect(barItem.tooltip.value).toContain("Used: 1,284 / Unlimited");
+    expect(barItem.tooltip.value).toContain(`Used: ${(1284).toLocaleString()} / Unlimited`);
+  });
+
+  it.each([
+    ["fractional requests", { used: 195.876, usedPct: 65.3 }, (195.88).toLocaleString()],
+    ["unlimited credits", { unlimited: true, creditsUsed: 1284 }, (1284).toLocaleString()],
+    ["zero credits", { unlimited: true, creditsUsed: 0 }, (0).toLocaleString()],
+    ["unknown unlimited usage", { unlimited: true }, "\u221e"],
+    ["exhausted pool", { unlimited: true, exhausted: true, creditsUsed: 1284 }, "100%"],
+    ["no data", { noData: true }, "\u2014"],
+    ["unknown entitlement", { quota: 0, used: 0 }, "30%"],
+  ])("renders %s in used mode", async (_name, overrides, expected) => {
+    mockCfg({ displayMode: "used" });
+    await activate(makeContext());
+    _updateStatusBar({ ...BASE_USAGE, ...overrides });
+    expect(barItem.text).toBe(expected);
+  });
+
+  it("includes overage once and keeps the percentage-based critical warning in used mode", async () => {
+    mockCfg({ displayMode: "used" });
+    await activate(makeContext());
+    _updateStatusBar({
+      ...BASE_USAGE,
+      used: 300,
+      usedPct: 100,
+      overageEnabled: true,
+      overageUsed: 5,
+    });
+    expect(barItem.text).toBe((305).toLocaleString());
+    expect(barItem.color.id).toBe("editorError.foreground");
+    expect(barItem.tooltip.value).toContain(`Overage: ${(5).toLocaleString()} requests`);
   });
 
   it("renders 100% red when data.exhausted is true (pooled entitlement drained)", async () => {

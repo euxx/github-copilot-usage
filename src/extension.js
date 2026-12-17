@@ -10,6 +10,8 @@ let statusBarItem;
 let refreshTimer;
 /** @type {import('./api').UsageData | null} */
 let lastData = null;
+/** @type {{ data: import('./api').UsageData, isRateLimited: boolean } | undefined} */
+let displayedUsage;
 /** @type {Date | null} */
 let lastUpdatedAt = null;
 /** @type {string | null} */
@@ -47,9 +49,15 @@ async function activate(context) {
     vscode.commands.registerCommand("githubCopilotUsage.refresh", () => refresh(false, true)),
     vscode.commands.registerCommand("githubCopilotUsage.signIn", () => refresh(true, true)),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration("githubCopilotUsage")) {
+      if (e.affectsConfiguration("githubCopilotUsage.refreshIntervalMinutes")) {
         resetTimer();
-        refresh();
+      }
+      if (
+        displayedUsage &&
+        (e.affectsConfiguration("githubCopilotUsage.displayMode") ||
+          e.affectsConfiguration("githubCopilotUsage.threshold"))
+      ) {
+        updateStatusBar(displayedUsage.data, displayedUsage.isRateLimited);
       }
     }),
   );
@@ -174,6 +182,7 @@ async function refresh(promptSignIn = false, isManual = false) {
 
 function clearAccountData() {
   lastData = null;
+  displayedUsage = undefined;
   lastUpdatedAt = null;
   lastAccountId = null;
   clearQuotaSnapshotCache();
@@ -190,10 +199,14 @@ function clearAccountData() {
  * @returns {number}
  */
 function computeDisplayPct(data) {
-  if (data.overageEnabled && data.overageUsed > 0 && data.quota > 0) {
+  if (hasActiveOverage(data)) {
     return Math.round(100 + (data.overageUsed / data.quota) * 100);
   }
   return data.usedPct;
+}
+
+function hasActiveOverage(data) {
+  return data.overageEnabled && data.overageUsed > 0 && data.quota > 0;
 }
 
 const AI_USAGE_URL = "https://github.com/settings/billing/ai_usage";
@@ -216,32 +229,29 @@ function updateStatusBar(data, isRateLimited = false) {
   const cfg = getConfig();
   const isStale = computeIsStale(isOffline, offlineSince);
   const staleIcon = isStale ? " $(warning)" : "";
+  const { text, color } = usageAppearance(data, cfg);
+  renderStatus({
+    text: text + staleIcon,
+    tooltip: buildTooltip(data, isRateLimited, isOffline, isStale),
+    color,
+    usage: { data, isRateLimited },
+  });
+}
 
-  if (data.noData) {
-    renderStatus({
-      text: `—${staleIcon}`,
-      tooltip: buildTooltip(data, isRateLimited, isOffline, isStale),
-    });
-    return;
-  }
+function usageAppearance(data, cfg) {
+  if (data.noData) return { text: "—" };
 
-  // Pooled exhaustion: enterprise unlimited plans signal "pool drained" via has_quota=false.
-  // Without overage, the user effectively can't use Copilot — show 100% red instead of ∞.
+  // A blocked organization pool takes priority over either display mode.
   if (data.exhausted) {
-    renderStatus({
-      text: `100%${staleIcon}`,
-      tooltip: buildTooltip(data, isRateLimited, isOffline, isStale),
-      color: new vscode.ThemeColor("editorError.foreground"),
-    });
-    return;
+    return { text: "100%", color: new vscode.ThemeColor("editorError.foreground") };
   }
 
+  const showUsed = cfg.displayMode === "used";
   if (data.unlimited) {
-    renderStatus({
-      text: `∞${staleIcon}`,
-      tooltip: buildTooltip(data, isRateLimited, isOffline, isStale),
-    });
-    return;
+    return {
+      text:
+        showUsed && data.creditsUsed !== undefined ? usageFormatter.format(data.creditsUsed) : "∞",
+    };
   }
 
   const pct = computeDisplayPct(data);
@@ -254,11 +264,12 @@ function updateStatusBar(data, isRateLimited = false) {
     }
   }
 
-  renderStatus({
-    text: `${pct}%${staleIcon}`,
-    tooltip: buildTooltip(data, isRateLimited, isOffline, isStale),
-    color,
-  });
+  // Legacy responses can report a percentage without a usable denominator.
+  if (showUsed && data.quota > 0) {
+    const used = hasActiveOverage(data) ? data.quota + Number(data.overageUsed) : data.used;
+    return { text: usageFormatter.format(used), color };
+  }
+  return { text: `${pct}%`, color };
 }
 
 /**
@@ -393,10 +404,11 @@ function showNoAuth() {
 }
 
 /**
- * @param {{ text: string, tooltip: string | vscode.MarkdownString, command?: string, color?: vscode.ThemeColor }} opts
+ * @param {{ text: string, tooltip: string | vscode.MarkdownString, command?: string, color?: vscode.ThemeColor, usage?: typeof displayedUsage }} opts
  */
-function renderStatus({ text, tooltip, command = undefined, color = undefined }) {
+function renderStatus({ text, tooltip, command, color, usage }) {
   if (deactivated) return;
+  displayedUsage = usage;
   statusBarItem.text = text;
   statusBarItem.command = command;
   statusBarItem.color = color;
@@ -472,6 +484,7 @@ function getConfig() {
   const warning = Number.isFinite(Number(rawWarning)) ? Number(rawWarning) : 75;
   const critical = Number.isFinite(Number(rawCritical)) ? Number(rawCritical) : 90;
   return {
+    displayMode: cfg.get("displayMode", "percentage"),
     refreshIntervalMinutes: cfg.get("refreshIntervalMinutes", 5),
     thresholdEnabled: cfg.get("threshold.enabled", true),
     // Clamp warning to at most critical so misconfiguration (warning > critical) degrades gracefully.

@@ -269,6 +269,10 @@ function mergeDefinedSnapshot(previous, current) {
       result[key] = previous[key];
     }
   }
+  // A cached balance belongs to the old entitlement.
+  if (previous?.entitlement !== undefined && result.entitlement !== previous.entitlement) {
+    result.quota_remaining = current.quota_remaining;
+  }
   return result;
 }
 
